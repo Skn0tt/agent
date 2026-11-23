@@ -246,6 +246,13 @@ func (k *KMS) Algorithm() (jwa.KeyAlgorithm, bool) {
 	return k.jwaAlg, true
 }
 
+// KeyID returns the full KMS key version resource name. Signatures carry it as
+// their JWS "kid" header, so a verification JWKS must publish this key's public
+// key under the same "kid".
+func (k *KMS) KeyID() (string, bool) {
+	return k.kid, k.kid != ""
+}
+
 // Close closes the underlying KMS client connection.
 func (k *KMS) Close() error {
 	if k.client != nil {

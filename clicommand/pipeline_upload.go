@@ -183,14 +183,16 @@ var PipelineUploadCommand = &cli.Command{
 			Sources: cli.EnvVars("BUILDKITE_AGENT_JWKS_KEY_ID"),
 		},
 		&cli.StringFlag{
-			Name:    "signing-aws-kms-key",
-			Usage:   "The AWS KMS key identifier which is used to sign pipelines.",
+			Name: "signing-aws-kms-key",
+			Usage: "The AWS KMS key identifier which is used to sign pipelines. " +
+				"Signatures use this exact value as their JWS key ID (kid), so a verification JWKS must publish the key under the same kid",
 			Sources: cli.EnvVars("BUILDKITE_AGENT_AWS_KMS_KEY"),
 		},
 		&cli.StringFlag{
 			Name: "signing-gcp-kms-key",
 			Usage: "The GCP KMS key identifier which is used to sign pipelines. " +
-				"This should be in the format projects/*/locations/*/keyRings/*/cryptoKeys/*/cryptoKeyVersions/*",
+				"This should be in the format projects/*/locations/*/keyRings/*/cryptoKeys/*/cryptoKeyVersions/*. " +
+				"Signatures use this exact value as their JWS key ID (kid), so a verification JWKS must publish the key under the same kid",
 			Sources: cli.EnvVars("BUILDKITE_AGENT_GCP_KMS_KEY"),
 		},
 		&cli.BoolFlag{

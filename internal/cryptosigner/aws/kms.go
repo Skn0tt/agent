@@ -140,3 +140,11 @@ func (sv *KMS) GetPublicKey() (crypto.PublicKey, error) {
 func (sv *KMS) Algorithm() (jwa.KeyAlgorithm, bool) {
 	return sv.jwaAlg, true
 }
+
+// KeyID returns the KMS key identifier exactly as it was passed to NewKMS (key
+// ID, key ARN, alias name or alias ARN). Signatures carry it as their JWS "kid"
+// header, so a verification JWKS must publish this key's public key under the
+// same "kid".
+func (sv *KMS) KeyID() (string, bool) {
+	return sv.kid, sv.kid != ""
+}
