@@ -22,6 +22,7 @@ import (
 	"github.com/buildkite/agent/v4/api"
 	"github.com/buildkite/agent/v4/core"
 	envutil "github.com/buildkite/agent/v4/env"
+	vaultsigner "github.com/buildkite/agent/v4/internal/cryptosigner/vault"
 	"github.com/buildkite/agent/v4/internal/experiments"
 	"github.com/buildkite/agent/v4/internal/job"
 	"github.com/buildkite/agent/v4/internal/process"
@@ -571,6 +572,9 @@ BUILDKITE_TRACING_TRACEPARENT
 BUILDKITE_TRACING_TRACESTATE
 BUILDKITE_AGENT_AWS_KMS_KEY
 BUILDKITE_AGENT_GCP_KMS_KEY
+BUILDKITE_AGENT_VAULT_TRANSIT_KEY
+BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT
+BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION
 BUILDKITE_AGENT_JWKS_FILE
 BUILDKITE_AGENT_JWKS_KEY_ID`
 		if _, err := fmt.Fprintln(r.envShellFile, agentCfgVars); err != nil {
@@ -793,6 +797,20 @@ BUILDKITE_AGENT_JWKS_KEY_ID`
 	// pass through the GCP KMS key for signing
 	if r.conf.AgentConfiguration.SigningGCPKMSKey != "" {
 		setEnv("BUILDKITE_AGENT_GCP_KMS_KEY", r.conf.AgentConfiguration.SigningGCPKMSKey)
+	}
+
+	// pass through the Vault Transit config for signing
+	if r.conf.AgentConfiguration.SigningVaultTransitKey != "" {
+		setEnv("BUILDKITE_AGENT_VAULT_TRANSIT_KEY", r.conf.AgentConfiguration.SigningVaultTransitKey)
+		if r.conf.AgentConfiguration.SigningVaultTransitMount != "" {
+			setEnv("BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT", r.conf.AgentConfiguration.SigningVaultTransitMount)
+		}
+	} else if r.conf.AgentConfiguration.SigningVaultTransitMount != "" &&
+		r.conf.AgentConfiguration.SigningVaultTransitMount != vaultsigner.DefaultMount {
+		setEnv("BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT", r.conf.AgentConfiguration.SigningVaultTransitMount)
+	}
+	if r.conf.AgentConfiguration.SigningVaultTransitKeyVersion > 0 {
+		setEnv("BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION", strconv.Itoa(r.conf.AgentConfiguration.SigningVaultTransitKeyVersion))
 	}
 
 	// Pass signing details through to the executor - any pipelines uploaded by this agent will be signed

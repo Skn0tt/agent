@@ -31,6 +31,7 @@ import (
 	"github.com/buildkite/agent/v4/internal/concurrently"
 	awssigner "github.com/buildkite/agent/v4/internal/cryptosigner/aws"
 	gcpsigner "github.com/buildkite/agent/v4/internal/cryptosigner/gcp"
+	vaultsigner "github.com/buildkite/agent/v4/internal/cryptosigner/vault"
 	"github.com/buildkite/agent/v4/internal/dockerexec"
 	"github.com/buildkite/agent/v4/internal/experiments"
 	"github.com/buildkite/agent/v4/internal/job"
@@ -109,10 +110,13 @@ type AgentStartConfig struct {
 
 	SigningJWKSKeyID string `cli:"signing-jwks-key-id"`
 
-	SigningJWKSFile  string `cli:"signing-jwks-file" normalize:"filepath"`
-	SigningAWSKMSKey string `cli:"signing-aws-kms-key"`
-	SigningGCPKMSKey string `cli:"signing-gcp-kms-key"`
-	DebugSigning     bool   `cli:"debug-signing"`
+	SigningJWKSFile               string `cli:"signing-jwks-file" normalize:"filepath"`
+	SigningAWSKMSKey              string `cli:"signing-aws-kms-key"`
+	SigningGCPKMSKey              string `cli:"signing-gcp-kms-key"`
+	SigningVaultTransitKey        string `cli:"signing-vault-transit-key"`
+	SigningVaultTransitMount      string `cli:"signing-vault-transit-mount"`
+	SigningVaultTransitKeyVersion int    `cli:"signing-vault-transit-key-version"`
+	DebugSigning                  bool   `cli:"debug-signing"`
 
 	VerificationJWKSFile        string `cli:"verification-jwks-file" normalize:"filepath"`
 	VerificationFailureBehavior string `cli:"verification-failure-behavior"`
@@ -776,6 +780,23 @@ var AgentStartCommand = &cli.Command{
 			Usage:   "The GCP KMS key resource name used when signing and verifying the pipeline. Format: projects/*/locations/*/keyRings/*/cryptoKeys/*/cryptoKeyVersions/*",
 			Sources: cli.EnvVars("BUILDKITE_AGENT_SIGNING_GCP_KMS_KEY"),
 		},
+		&cli.StringFlag{
+			Name:    "signing-vault-transit-key",
+			Usage:   "The HashiCorp Vault Transit key name used when signing pipelines. Connection, authentication, namespace, and TLS settings use standard VAULT_* environment variables. Verify Vault-signed jobs offline with --verification-jwks-file.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_SIGNING_VAULT_TRANSIT_KEY"),
+		},
+		&cli.StringFlag{
+			Name:    "signing-vault-transit-mount",
+			Value:   vaultsigner.DefaultMount,
+			Usage:   "The HashiCorp Vault Transit secrets engine mount path used when signing pipelines.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_SIGNING_VAULT_TRANSIT_MOUNT"),
+		},
+		&cli.IntFlag{
+			Name:    "signing-vault-transit-key-version",
+			Value:   0,
+			Usage:   "The HashiCorp Vault Transit key version to pin when signing pipelines. When 0 or omitted, the key's latest_version is resolved and pinned at signing time.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_SIGNING_VAULT_TRANSIT_KEY_VERSION"),
+		},
 		&cli.BoolFlag{
 			Name:    "debug-signing",
 			Usage:   "Enable debug logging for pipeline signing. This can potentially leak secrets to the logs as it prints each step in full before signing. Requires debug logging to be enabled (default: false)",
@@ -1013,10 +1034,27 @@ var AgentStartCommand = &cli.Command{
 			defer shutdown()
 		}
 
-		// if the agent is provided a KMS key ID, it should use the KMS signer, otherwise
-		// it should load the JWKS from the file
+		if cfg.SigningVaultTransitKey != "" {
+			if _, err := vaultsigner.ValidateKeyConfig(cfg.SigningVaultTransitKey, cfg.SigningVaultTransitMount, cfg.SigningVaultTransitKeyVersion); err != nil {
+				return err
+			}
+		} else if cfg.SigningVaultTransitKeyVersion < 0 {
+			return fmt.Errorf("%w %d: must be >= 0", vaultsigner.ErrInvalidKeyVersion, cfg.SigningVaultTransitKeyVersion)
+		}
+
+		// Prefer an explicit --verification-jwks-file over implicit KMS
+		// verification fallback so agents configured for both signing and
+		// offline verification (including Vault Transit and multi-key rotation)
+		// verify against the JWKS file without calling the KMS/Vault.
 		var verificationJWKS any
 		switch {
+		case cfg.VerificationJWKSFile != "":
+			var err error
+			verificationJWKS, err = parseAndValidateJWKS(ctx, "verification", cfg.VerificationJWKSFile)
+			if err != nil {
+				l.Fatalf("Verification JWKS failed validation: %v", err)
+			}
+
 		case cfg.SigningAWSKMSKey != "":
 
 			var logMode aws.ClientLogMode
@@ -1047,13 +1085,6 @@ var AgentStartCommand = &cli.Command{
 			verificationJWKS, err = gcpsigner.NewKMS(ctx, cfg.SigningGCPKMSKey)
 			if err != nil {
 				return fmt.Errorf("couldn't create GCP KMS signer: %w", err)
-			}
-
-		case cfg.VerificationJWKSFile != "":
-			var err error
-			verificationJWKS, err = parseAndValidateJWKS(ctx, "verification", cfg.VerificationJWKSFile)
-			if err != nil {
-				l.Fatalf("Verification JWKS failed validation: %v", err)
 			}
 		}
 
@@ -1152,11 +1183,14 @@ var AgentStartCommand = &cli.Command{
 			JobContextDir:                           cfg.JobContextDir,
 			PingMode:                                cfg.PingMode,
 
-			SigningJWKSFile:  cfg.SigningJWKSFile,
-			SigningJWKSKeyID: cfg.SigningJWKSKeyID,
-			SigningAWSKMSKey: cfg.SigningAWSKMSKey,
-			SigningGCPKMSKey: cfg.SigningGCPKMSKey,
-			DebugSigning:     cfg.DebugSigning,
+			SigningJWKSFile:               cfg.SigningJWKSFile,
+			SigningJWKSKeyID:              cfg.SigningJWKSKeyID,
+			SigningAWSKMSKey:              cfg.SigningAWSKMSKey,
+			SigningGCPKMSKey:              cfg.SigningGCPKMSKey,
+			SigningVaultTransitKey:        cfg.SigningVaultTransitKey,
+			SigningVaultTransitMount:      cfg.SigningVaultTransitMount,
+			SigningVaultTransitKeyVersion: cfg.SigningVaultTransitKeyVersion,
+			DebugSigning:                  cfg.DebugSigning,
 
 			VerificationJWKS:             verificationJWKS,
 			VerificationFailureBehaviour: cfg.VerificationFailureBehavior,

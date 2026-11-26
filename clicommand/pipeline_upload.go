@@ -25,6 +25,7 @@ import (
 	"github.com/buildkite/agent/v4/internal/awslib"
 	awssigner "github.com/buildkite/agent/v4/internal/cryptosigner/aws"
 	gcpsigner "github.com/buildkite/agent/v4/internal/cryptosigner/gcp"
+	vaultsigner "github.com/buildkite/agent/v4/internal/cryptosigner/vault"
 	"github.com/buildkite/agent/v4/internal/experiments"
 	"github.com/buildkite/agent/v4/internal/programstatus"
 	"github.com/buildkite/agent/v4/internal/redact"
@@ -99,11 +100,14 @@ type PipelineUploadConfig struct {
 	ChangedFilesPath string `cli:"changed-files-path"`
 
 	// Used for signing
-	JWKSFile         string `cli:"jwks-file"`
-	JWKSKeyID        string `cli:"jwks-key-id"`
-	SigningAWSKMSKey string `cli:"signing-aws-kms-key"`
-	SigningGCPKMSKey string `cli:"signing-gcp-kms-key"`
-	DebugSigning     bool   `cli:"debug-signing"`
+	JWKSFile                      string `cli:"jwks-file"`
+	JWKSKeyID                     string `cli:"jwks-key-id"`
+	SigningAWSKMSKey              string `cli:"signing-aws-kms-key"`
+	SigningGCPKMSKey              string `cli:"signing-gcp-kms-key"`
+	SigningVaultTransitKey        string `cli:"signing-vault-transit-key"`
+	SigningVaultTransitMount      string `cli:"signing-vault-transit-mount"`
+	SigningVaultTransitKeyVersion int    `cli:"signing-vault-transit-key-version"`
+	DebugSigning                  bool   `cli:"debug-signing"`
 }
 
 var PipelineUploadCommand = &cli.Command{
@@ -192,6 +196,23 @@ var PipelineUploadCommand = &cli.Command{
 			Usage: "The GCP KMS key identifier which is used to sign pipelines. " +
 				"This should be in the format projects/*/locations/*/keyRings/*/cryptoKeys/*/cryptoKeyVersions/*",
 			Sources: cli.EnvVars("BUILDKITE_AGENT_GCP_KMS_KEY"),
+		},
+		&cli.StringFlag{
+			Name:    "signing-vault-transit-key",
+			Usage:   "The HashiCorp Vault Transit key name used to sign pipelines. Connection, authentication, namespace, and TLS settings use standard VAULT_* environment variables.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_VAULT_TRANSIT_KEY"),
+		},
+		&cli.StringFlag{
+			Name:    "signing-vault-transit-mount",
+			Value:   vaultsigner.DefaultMount,
+			Usage:   "The HashiCorp Vault Transit secrets engine mount path used to sign pipelines.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT"),
+		},
+		&cli.IntFlag{
+			Name:    "signing-vault-transit-key-version",
+			Value:   0,
+			Usage:   "The HashiCorp Vault Transit key version to pin when signing pipelines. When 0 or omitted, the key's latest_version is resolved and pinned at signing time.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION"),
 		},
 		&cli.BoolFlag{
 			Name:    "debug-signing",
@@ -403,6 +424,20 @@ var PipelineUploadCommand = &cli.Command{
 					if err != nil {
 						return fmt.Errorf("couldn't create GCP KMS signer: %w", err)
 					}
+
+				case cfg.SigningVaultTransitKey != "":
+					vaultSigner, err := vaultsigner.NewTransitFromEnv(
+						ctx,
+						cfg.SigningVaultTransitKey,
+						cfg.SigningVaultTransitMount,
+						cfg.SigningVaultTransitKeyVersion,
+					)
+					if err != nil {
+						return fmt.Errorf("couldn't create Vault Transit signer: %w", err)
+					}
+					l.Infof("Signing pipeline with Vault Transit key (mount=%q, key=%q, version=%d, kid=%q)",
+						vaultSigner.Mount(), vaultSigner.KeyName(), vaultSigner.KeyVersion(), vaultSigner.KeyID())
+					key = vaultSigner
 
 				case cfg.JWKSFile != "":
 					key, err = jwkutil.LoadKey(cfg.JWKSFile, cfg.JWKSKeyID)

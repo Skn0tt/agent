@@ -14,6 +14,7 @@ import (
 	"github.com/buildkite/agent/v4/internal/bkgql"
 	awssigner "github.com/buildkite/agent/v4/internal/cryptosigner/aws"
 	gcpsigner "github.com/buildkite/agent/v4/internal/cryptosigner/gcp"
+	vaultsigner "github.com/buildkite/agent/v4/internal/cryptosigner/vault"
 	"github.com/buildkite/agent/v4/internal/stdin"
 	"github.com/buildkite/agent/v4/logger"
 	"github.com/buildkite/go-pipeline"
@@ -44,6 +45,11 @@ type ToolSignConfig struct {
 
 	// GCP KMS key used for signing pipelines
 	GCPKMSKeyID string `cli:"signing-gcp-kms-key"`
+
+	// HashiCorp Vault Transit key settings used for signing pipelines
+	VaultTransitKey        string `cli:"signing-vault-transit-key"`
+	VaultTransitMount      string `cli:"signing-vault-transit-mount"`
+	VaultTransitKeyVersion int    `cli:"signing-vault-transit-key-version"`
 
 	// Enable debug logging for pipeline signing, this depends on debug logging also being enabled
 	DebugSigning bool `cli:"debug-signing"`
@@ -144,6 +150,23 @@ Signing a pipeline from a file:
 				"This should be in the format projects/*/locations/*/keyRings/*/cryptoKeys/*/cryptoKeyVersions/*",
 			Sources: cli.EnvVars("BUILDKITE_AGENT_GCP_KMS_KEY"),
 		},
+		&cli.StringFlag{
+			Name:    "signing-vault-transit-key",
+			Usage:   "The HashiCorp Vault Transit key name used to sign pipelines. Connection, authentication, namespace, and TLS settings use standard VAULT_* environment variables.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_VAULT_TRANSIT_KEY"),
+		},
+		&cli.StringFlag{
+			Name:    "signing-vault-transit-mount",
+			Value:   vaultsigner.DefaultMount,
+			Usage:   "The HashiCorp Vault Transit secrets engine mount path used to sign pipelines.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT"),
+		},
+		&cli.IntFlag{
+			Name:    "signing-vault-transit-key-version",
+			Value:   0,
+			Usage:   "The HashiCorp Vault Transit key version to pin when signing pipelines. When 0 or omitted, the key's latest_version is resolved and pinned at signing time.",
+			Sources: cli.EnvVars("BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION"),
+		},
 		&cli.BoolFlag{
 			Name:    "debug-signing",
 			Usage:   "Enable debug logging for pipeline signing. This can potentially leak secrets to the logs as it prints each step in full before signing. Requires debug logging to be enabled (default: false)",
@@ -205,6 +228,20 @@ Signing a pipeline from a file:
 			if err != nil {
 				return fmt.Errorf("couldn't create GCP KMS signer: %w", err)
 			}
+
+		case cfg.VaultTransitKey != "":
+			vaultSigner, err := vaultsigner.NewTransitFromEnv(
+				ctx,
+				cfg.VaultTransitKey,
+				cfg.VaultTransitMount,
+				cfg.VaultTransitKeyVersion,
+			)
+			if err != nil {
+				return fmt.Errorf("couldn't create Vault Transit signer: %w", err)
+			}
+			l.Infof("Signing pipeline with Vault Transit key (mount=%q, key=%q, version=%d, kid=%q)",
+				vaultSigner.Mount(), vaultSigner.KeyName(), vaultSigner.KeyVersion(), vaultSigner.KeyID())
+			key = vaultSigner
 
 		default:
 			key, err = jwkutil.LoadKey(cfg.JWKSFile, cfg.JWKSKeyID)

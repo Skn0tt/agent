@@ -62,11 +62,14 @@ type AgentConfiguration struct {
 	KubernetesContainerStartTimeout         time.Duration
 	JobContextDir                           string
 
-	SigningJWKSFile  string // Where to find the key to sign pipeline uploads with (passed through to jobs, they might be uploading pipelines)
-	SigningJWKSKeyID string // The key ID to sign pipeline uploads with
-	SigningAWSKMSKey string // The KMS key ID to sign pipeline uploads with
-	SigningGCPKMSKey string // The GCP KMS key to sign pipeline uploads with
-	DebugSigning     bool   // Whether to print step payloads when signing them
+	SigningJWKSFile               string // Where to find the key to sign pipeline uploads with (passed through to jobs, they might be uploading pipelines)
+	SigningJWKSKeyID              string // The key ID to sign pipeline uploads with
+	SigningAWSKMSKey              string // The KMS key ID to sign pipeline uploads with
+	SigningGCPKMSKey              string // The GCP KMS key to sign pipeline uploads with
+	SigningVaultTransitKey        string // The Vault Transit key name to sign pipeline uploads with
+	SigningVaultTransitMount      string // The Vault Transit mount path to sign pipeline uploads with
+	SigningVaultTransitKeyVersion int    // The Vault Transit key version to sign pipeline uploads with (0 uses latest_version)
+	DebugSigning                  bool   // Whether to print step payloads when signing them
 
 	VerificationJWKS             any    // The set of keys to verify jobs with
 	VerificationFailureBehaviour string // What to do if job verification fails (one of `block` or `warn`)

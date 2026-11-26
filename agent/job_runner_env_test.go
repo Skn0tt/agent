@@ -439,3 +439,68 @@ func TestCreateEnvironmentProgramStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateEnvironmentVaultTransitSigning(t *testing.T) {
+	t.Parallel()
+
+	t.Run("propagates configured key, mount, and version", func(t *testing.T) {
+		t.Parallel()
+		r := controlPlaneTestRunner(t, map[string]string{
+			"BUILDKITE_AGENT_VAULT_TRANSIT_KEY": "spoofed-key",
+		}, AgentConfiguration{
+			SigningVaultTransitKey:        "buildkite-signing",
+			SigningVaultTransitMount:      "team/ci/transit",
+			SigningVaultTransitKeyVersion: 2,
+		})
+		got, err := r.createEnvironment(t.Context())
+		if err != nil {
+			t.Fatalf("createEnvironment() error = %v", err)
+		}
+		bootstrapEnv := envutil.FromSlice(got)
+		if v := bootstrapEnv.GetString("BUILDKITE_AGENT_VAULT_TRANSIT_KEY", ""); v != "buildkite-signing" {
+			t.Errorf("BUILDKITE_AGENT_VAULT_TRANSIT_KEY = %q, want %q", v, "buildkite-signing")
+		}
+		if v := bootstrapEnv.GetString("BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT", ""); v != "team/ci/transit" {
+			t.Errorf("BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT = %q, want %q", v, "team/ci/transit")
+		}
+		if v := bootstrapEnv.GetString("BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION", ""); v != "2" {
+			t.Errorf("BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION = %q, want %q", v, "2")
+		}
+
+		data, err := os.ReadFile(r.envShellFile.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		for _, wantVar := range []string{
+			"BUILDKITE_AGENT_VAULT_TRANSIT_KEY",
+			"BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT",
+			"BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION",
+		} {
+			if !slices.Contains(lines, wantVar) {
+				t.Errorf("env file missing %s:\n%s", wantVar, data)
+			}
+		}
+	})
+
+	t.Run("does not inject default mount when Vault Transit is not configured", func(t *testing.T) {
+		t.Parallel()
+		r := controlPlaneTestRunner(t, map[string]string{}, AgentConfiguration{
+			SigningVaultTransitMount: "transit",
+		})
+		got, err := r.createEnvironment(t.Context())
+		if err != nil {
+			t.Fatalf("createEnvironment() error = %v", err)
+		}
+		bootstrapEnv := envutil.FromSlice(got)
+		for _, k := range []string{
+			"BUILDKITE_AGENT_VAULT_TRANSIT_KEY",
+			"BUILDKITE_AGENT_VAULT_TRANSIT_MOUNT",
+			"BUILDKITE_AGENT_VAULT_TRANSIT_KEY_VERSION",
+		} {
+			if v, ok := bootstrapEnv.Get(k); ok {
+				t.Errorf("bootstrap env %s = %q, want unset", k, v)
+			}
+		}
+	})
+}
